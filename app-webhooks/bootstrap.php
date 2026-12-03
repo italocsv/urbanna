@@ -31,7 +31,8 @@ function logged_in(): bool {
 function require_login(bool $api = false): void {
     if (logged_in()) return;
     if ($api) json_response(['message' => 'Sessão expirada.'], 401);
-    header('Location: index.php?action=login'); exit;
+    $base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/app-webhooks/index.php')), '/');
+    header('Location: ' . ($base ?: '') . '/index.php?action=login'); exit;
 }
 
 function csrf_token(): string {
