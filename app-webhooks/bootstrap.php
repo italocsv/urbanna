@@ -170,4 +170,3 @@ function demo_action(string $action, array $input): array {
     if ($action === 'update') { $id=(string)($input['id']??''); $status=$input['status']??''; if(!$id||!in_array($status,['recebido','processado'],true))throw new RuntimeException('Atualização inválida.'); $_SESSION['demo_processed']=array_values(array_diff($_SESSION['demo_processed'],[$id])); if($status==='processado')$_SESSION['demo_processed'][]=$id; return ['id'=>$id,'status'=>$status,'updated'=>true,'demo'=>true]; }
     throw new RuntimeException('Ação inválida.');
 }
-
