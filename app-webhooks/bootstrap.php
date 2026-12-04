@@ -72,10 +72,25 @@ function input_json(): array {
     return $data;
 }
 
-function n8n_call(string $action, array $input = []): array {
+function sql_value(string $value): string {
+    return "'" . str_replace(["\\", "'"], ["\\\\", "''"], $value) . "'";
+}
+
+function webhook_sources(): array {
+    return [
+        'app_crm'=>['table'=>'webhooks_app_crm','label'=>'App CRM Webhooks'],
+        'bling'=>['table'=>'webhooks_bling','label'=>'Bling Webhooks'],
+        'geral'=>['table'=>'webhooks_geral','label'=>'Geral Webhooks'],
+        'shopify'=>['table'=>'webhooks_shopify','label'=>'Shopify Webhooks'],
+        'tagplus'=>['table'=>'webhooks_tagplus','label'=>'Tagplus Webhooks'],
+        'tiny'=>['table'=>'webhooks_tiny','label'=>'Tiny Webhooks'],
+        'vtex'=>['table'=>'webhooks_vtex','label'=>'Vtex Webhooks'],
+    ];
+}
+
+function n8n_query(string $query): array {
     $cfg = config();
     if (empty($cfg['n8n_url'])) {
-        if (!empty($cfg['demo_mode'])) return demo_action($action, $input);
         throw new RuntimeException('Configure o endpoint do n8n em Configurações.');
     }
     if (!function_exists('curl_init')) throw new RuntimeException('A extensão PHP cURL não está instalada.');
@@ -83,19 +98,55 @@ function n8n_call(string $action, array $input = []): array {
     if (str_contains($url, '/webhook-test/')) $url = str_replace('/webhook-test/', '/webhook/', $url);
     if (str_ends_with($url, '/mysql-execute-query')) $url = preg_replace('~/mysql-execute-query$~', '/mysql', $url);
     $headers = ['Content-Type: application/json', 'Accept: application/json'];
-    if (!empty($cfg['n8n_api_key'])) $headers[] = 'apikey: ' . $cfg['n8n_api_key'];
+    if (!empty($cfg['n8n_api_key'])) $headers[] = 'x-api-key: ' . $cfg['n8n_api_key'];
     $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 25,
         CURLOPT_HTTPHEADER => $headers,
-        CURLOPT_POSTFIELDS => json_encode(array_merge(['action' => $action], $input), JSON_UNESCAPED_UNICODE),
+        CURLOPT_POSTFIELDS => json_encode(['database'=>'lojaur05_webhooks','query'=>$query], JSON_UNESCAPED_UNICODE),
     ]);
     $body = curl_exec($ch); $error = curl_error($ch); $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
     if ($body === false) throw new RuntimeException('Falha ao acessar o n8n: ' . $error);
     $data = json_decode($body, true);
-    if ($status < 200 || $status >= 300) throw new RuntimeException(is_array($data) ? ($data['message'] ?? "n8n respondeu {$status}") : "n8n respondeu {$status}");
+    if ($status < 200 || $status >= 300) {
+        $message = is_array($data) ? ($data['error'] ?? $data['message'] ?? $data['response']['error'] ?? null) : null;
+        throw new RuntimeException($message ?: "n8n respondeu {$status}");
+    }
     if (is_array($data) && array_is_list($data) && count($data) === 1 && is_array($data[0])) return $data[0];
     return is_array($data) ? $data : [];
+}
+
+function n8n_call(string $action, array $input = []): array {
+    $cfg=config();
+    if (empty($cfg['n8n_url']) && !empty($cfg['demo_mode'])) return demo_action($action,$input);
+    $sources=webhook_sources();
+    $date=[];
+    if(!empty($input['from']))$date[]='recebido_em >= '.sql_value(str_replace('T',' ',substr($input['from'],0,19)));
+    if(!empty($input['to']))$date[]='recebido_em <= '.sql_value(str_replace('T',' ',substr($input['to'],0,19)));
+    $dateSql=$date?' WHERE '.implode(' AND ',$date):'';
+
+    if($action==='summary'){
+        $parts=[];
+        foreach($sources as $source=>$meta){$parts[]="SELECT ".sql_value($source)." source, tipo_evento, COUNT(*) total, SUM(processado=1) processed FROM `{$meta['table']}`{$dateSql} GROUP BY tipo_evento";}
+        $result=n8n_query(implode(' UNION ALL ',$parts)); $rows=$result['rows']??[]; $groups=[];$total=0;$processed=0;
+        foreach($rows as $row){$source=$row['source']; if(!isset($groups[$source]))$groups[$source]=['source'=>$source,'label'=>$sources[$source]['label'],'total'=>0,'events'=>[]]; $count=(int)$row['total'];$done=(int)$row['processed'];$groups[$source]['total']+=$count;$groups[$source]['events'][]=['type'=>$row['tipo_evento']?:'(sem tipo)','count'=>$count];$total+=$count;$processed+=$done;}
+        return ['groups'=>array_values($groups),'totals'=>['total'=>$total,'processed'=>$processed,'pending'=>$total-$processed]];
+    }
+    if($action==='list'){
+        $source=(string)($input['source']??''); if(!isset($sources[$source]))throw new RuntimeException('Origem inválida.'); $table=$sources[$source]['table'];
+        $where=['tipo_evento='.sql_value((string)($input['type']??''))]; if(($input['status']??'')==='processado')$where[]='processado=1'; elseif(($input['status']??'')==='recebido')$where[]='processado=0';
+        if(!empty($input['from']))$where[]='recebido_em >= '.sql_value(str_replace('T',' ',substr($input['from'],0,19))); if(!empty($input['to']))$where[]='recebido_em <= '.sql_value(str_replace('T',' ',substr($input['to'],0,19)));
+        $page=max(1,(int)($input['page']??1));$size=min(100,max(1,(int)($input['pageSize']??20)));$offset=($page-1)*$size;$whereSql=implode(' AND ',$where);
+        $count=n8n_query("SELECT COUNT(*) total FROM `{$table}` WHERE {$whereSql}");$total=(int)($count['rows'][0]['total']??0);
+        $result=n8n_query("SELECT id,tipo_evento,processado,recebido_em,data FROM `{$table}` WHERE {$whereSql} ORDER BY recebido_em DESC LIMIT {$size} OFFSET {$offset}");
+        $items=[];foreach($result['rows']??[] as $row){$payload=json_decode($row['data']??'{}',true)?:[];$items[]=['id'=>$row['id'],'source'=>$source,'type'=>$row['tipo_evento'],'resource'=>$payload['resource']??$payload['event']??$row['tipo_evento'],'externalId'=>$payload['id']??$payload['data']['id']??$row['id'],'account'=>'','status'=>((int)$row['processado']===1?'processado':'recebido'),'receivedAt'=>$row['recebido_em']];}
+        return ['items'=>$items,'pagination'=>['page'=>$page,'pageSize'=>$size,'total'=>$total,'pages'=>max(1,(int)ceil($total/$size))]];
+    }
+    if($action==='update'){
+        $source=(string)($input['source']??'');if(!isset($sources[$source]))throw new RuntimeException('Origem inválida.');$id=(string)($input['id']??'');if($id==='')throw new RuntimeException('ID inválido.');$done=($input['status']??'')==='processado'?1:0;
+        $result=n8n_query("UPDATE `{$sources[$source]['table']}` SET processado={$done} WHERE id=".sql_value($id)." LIMIT 1");return ['id'=>$id,'source'=>$source,'status'=>$done?'processado':'recebido','updated'=>(int)($result['affected_rows']??0)>0];
+    }
+    throw new RuntimeException('Ação inválida.');
 }
 
 function demo_action(string $action, array $input): array {
