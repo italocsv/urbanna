@@ -25,7 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             require_login(); $cfg=config(); $newPass=$_POST['new_password']??'';
             if($newPass!==''&&strlen($newPass)<8)throw new RuntimeException('A nova senha deve ter pelo menos 8 caracteres.');
             $cfg['username']=trim($_POST['username']??$cfg['username']); $cfg['n8n_url']=trim($_POST['n8n_url']??''); $cfg['demo_mode']=isset($_POST['demo_mode']);
-            if(trim($_POST['n8n_api_key']??'')!=='')$cfg['n8n_api_key']=trim($_POST['n8n_api_key']); if($newPass!=='')$cfg['password_hash']=password_hash($newPass,PASSWORD_DEFAULT);
+            if(isset($_POST['clear_api_key']))$cfg['n8n_api_key']=''; elseif(trim($_POST['n8n_api_key']??'')!=='')$cfg['n8n_api_key']=trim($_POST['n8n_api_key']); if($newPass!=='')$cfg['password_hash']=password_hash($newPass,PASSWORD_DEFAULT);
             save_config($cfg); $success='Configurações salvas.';
         }
     } catch(Throwable $e) { $error=$e->getMessage(); }
@@ -43,8 +43,9 @@ if ($action==='setup'||$action==='login'||$action==='settings') {
       <?php if($action==='login'):?><label>Senha<input type="password" name="password" required autofocus></label>
       <?php else:?><label><?= $action==='setup'?'Senha':'Nova senha (deixe vazio para manter)' ?><input type="password" name="<?= $action==='setup'?'password':'new_password' ?>" <?= $action==='setup'?'required minlength="8"':'' ?>></label>
       <?php if($action==='setup'):?><label>Confirmar senha<input type="password" name="confirm" required minlength="8"></label><?php endif;?>
-      <label>Endpoint do n8n<input type="url" name="n8n_url" placeholder="https://flow.exemplo.com/webhook/..." value="<?=htmlspecialchars($cfg['n8n_url']??'')?>"></label>
-      <label>API key do n8n<input type="password" name="n8n_api_key" placeholder="<?= $action==='settings'&&!empty($cfg['n8n_api_key'])?'Configurada — deixe vazio para manter':'Cole a chave aqui' ?>"></label>
+      <label>Endpoint do n8n<input type="url" name="n8n_url" placeholder="https://flow.urbanna.com.br/webhook/mysql" value="<?=htmlspecialchars($cfg['n8n_url']??'')?>"></label>
+      <label>API key do n8n (opcional)<input type="password" name="n8n_api_key" placeholder="<?= $action==='settings'&&!empty($cfg['n8n_api_key'])?'Configurada — deixe vazio para manter':'Deixe vazio para este fluxo sem autenticação' ?>"></label>
+      <?php if($action==='settings'&&!empty($cfg['n8n_api_key'])):?><label class="checkline"><input type="checkbox" name="clear_api_key"> Remover a API key salva</label><?php endif;?>
       <label class="checkline"><input type="checkbox" name="demo_mode" <?=!isset($cfg['demo_mode'])||!empty($cfg['demo_mode'])?'checked':''?>> Usar dados de demonstração enquanto o n8n não estiver configurado</label><?php endif;?>
       <button class="primary" type="submit"><?= $action==='setup'?'Criar acesso':($action==='login'?'Entrar':'Salvar configurações') ?></button>
     </form><?php if($action==='settings'):?><a class="back" href="<?=htmlspecialchars(app_url('index.php'))?>">Voltar ao painel</a><?php endif;?></section></main></body></html><?php exit;

@@ -74,15 +74,20 @@ function input_json(): array {
 
 function n8n_call(string $action, array $input = []): array {
     $cfg = config();
-    if (empty($cfg['n8n_url']) || empty($cfg['n8n_api_key'])) {
+    if (empty($cfg['n8n_url'])) {
         if (!empty($cfg['demo_mode'])) return demo_action($action, $input);
         throw new RuntimeException('Configure o endpoint do n8n em Configurações.');
     }
     if (!function_exists('curl_init')) throw new RuntimeException('A extensão PHP cURL não está instalada.');
-    $ch = curl_init($cfg['n8n_url']);
+    $url = trim((string)$cfg['n8n_url']);
+    if (str_contains($url, '/webhook-test/')) $url = str_replace('/webhook-test/', '/webhook/', $url);
+    if (str_ends_with($url, '/mysql-execute-query')) $url = preg_replace('~/mysql-execute-query$~', '/mysql', $url);
+    $headers = ['Content-Type: application/json', 'Accept: application/json'];
+    if (!empty($cfg['n8n_api_key'])) $headers[] = 'apikey: ' . $cfg['n8n_api_key'];
+    $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 25,
-        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json', 'apikey: ' . $cfg['n8n_api_key']],
+        CURLOPT_HTTPHEADER => $headers,
         CURLOPT_POSTFIELDS => json_encode(array_merge(['action' => $action], $input), JSON_UNESCAPED_UNICODE),
     ]);
     $body = curl_exec($ch); $error = curl_error($ch); $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
