@@ -129,7 +129,15 @@ function n8n_call(string $action, array $input = []): array {
         $parts=[];
         foreach($sources as $source=>$meta){$parts[]="SELECT ".sql_value($source)." source, tipo_evento, COUNT(*) total, SUM(processado=1) processed FROM `{$meta['table']}`{$dateSql} GROUP BY tipo_evento";}
         $result=n8n_query(implode(' UNION ALL ',$parts)); $rows=$result['rows']??[]; $groups=[];$total=0;$processed=0;
-        foreach($rows as $row){$source=$row['source']; if(!isset($groups[$source]))$groups[$source]=['source'=>$source,'label'=>$sources[$source]['label'],'total'=>0,'events'=>[]]; $count=(int)$row['total'];$done=(int)$row['processed'];$groups[$source]['total']+=$count;$groups[$source]['events'][]=['type'=>$row['tipo_evento']?:'(sem tipo)','count'=>$count];$total+=$count;$processed+=$done;}
+        $status=(string)($input['status']??'recebido');
+        foreach($rows as $row){
+            $source=$row['source'];$all=(int)$row['total'];$done=(int)$row['processed'];$pending=max(0,$all-$done);
+            $total+=$all;$processed+=$done;
+            $count=$status==='processado'?$done:($status==='recebido'?$pending:$all);
+            if($count<=0)continue;
+            if(!isset($groups[$source]))$groups[$source]=['source'=>$source,'label'=>$sources[$source]['label'],'total'=>0,'events'=>[]];
+            $groups[$source]['total']+=$count;$groups[$source]['events'][]=['type'=>$row['tipo_evento']?:'(sem tipo)','count'=>$count];
+        }
         return ['groups'=>array_values($groups),'totals'=>['total'=>$total,'processed'=>$processed,'pending'=>$total-$processed]];
     }
     if($action==='list'){
@@ -170,3 +178,4 @@ function demo_action(string $action, array $input): array {
     if ($action === 'update') { $id=(string)($input['id']??''); $status=$input['status']??''; if(!$id||!in_array($status,['recebido','processado'],true))throw new RuntimeException('Atualização inválida.'); $_SESSION['demo_processed']=array_values(array_diff($_SESSION['demo_processed'],[$id])); if($status==='processado')$_SESSION['demo_processed'][]=$id; return ['id'=>$id,'status'=>$status,'updated'=>true,'demo'=>true]; }
     throw new RuntimeException('Ação inválida.');
 }
+
